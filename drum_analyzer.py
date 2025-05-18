@@ -14,6 +14,10 @@ from audio_separator.separator import Separator
 import os
 from madmom.audio.signal import Signal
 
+# Default threshold constants
+DEFAULT_RMS_THRESHOLD = 0.025
+DEFAULT_CNN_THRESHOLD = 0.3
+
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Drum Onset Detection")
     parser.add_argument("input_audio", help="Path to the input audio file")
@@ -27,6 +31,18 @@ def parse_arguments():
         type=str,
         default=None,
         help="Optional output path for results. If not provided, will be based on input path.",
+    )
+    parser.add_argument(
+        "--rms-threshold",
+        type=float,
+        default=DEFAULT_RMS_THRESHOLD,
+        help=f"RMS threshold for onset filtering (default: {DEFAULT_RMS_THRESHOLD})",
+    )
+    parser.add_argument(
+        "--cnn-threshold",
+        type=float,
+        default=DEFAULT_CNN_THRESHOLD,
+        help=f"CNN onset threshold (default: {DEFAULT_CNN_THRESHOLD})",
     )
     args = parser.parse_args()
     return args
@@ -72,8 +88,6 @@ def writeOnsets(
     if duration is None:
         duration = sample_rate * (np.max(onset_times) + 0.5)
 
-    print(f"Duration: {duration}")
-    print(f"Sample rate: {sample_rate}")
 
     duration = int(duration)
     audio = np.zeros(duration)
@@ -203,28 +217,25 @@ def detect_filtered_onsets(audio, nn_threshold=0.3, rms_threshold=0.025):
 
     return filter_onsets_by_rms(onset_times, rms_values, rms_threshold)
 
-def main():
-    args = parse_arguments()
-    input_path = args.input_audio
-    output_path = args.output_path
-
+def process_paths(input_path, output_path=None, skip_stem_separation=False, rms_threshold=DEFAULT_RMS_THRESHOLD, cnn_threshold=DEFAULT_CNN_THRESHOLD):
     print(f"Input path: {input_path}")
-    print(f"Skip stem separation: {args.skip_stem_separation}")
+    print(f"Skip stem separation: {skip_stem_separation}")
+    print(f"RMS threshold: {rms_threshold}")
+    print(f"CNN threshold: {cnn_threshold}")
 
     if not output_path:
         if os.path.isfile(input_path):
             base, extension = os.path.splitext(input_path)
             output_path = base
         else:
-            output_path = input_path #os.path.join(input_path, "output")
+            output_path = input_path
     print(f"Output path: {output_path}")
 
     if not os.path.exists(output_path):
         os.mkdir(output_path)
-    
 
     if os.path.isfile(input_path):
-        if args.skip_stem_separation:
+        if skip_stem_separation:
             drum_stem_paths = process_drums_file(input_path, output_dir=output_path)
         else:
             drum_stem_paths = process_audio_file(input_path, output_dir=output_path)
@@ -235,7 +246,6 @@ def main():
         return
     if output_path and not os.path.isdir(output_path):
         Exception(f"Output path {output_path} is not a valid directory.")
-
 
     cymbals_path = os.path.join(output_path, "_cymbals.wav")
     kick_onsets_path = os.path.join(output_path, "_kick_onsets.wav")
@@ -253,11 +263,23 @@ def main():
         sample_rate=44100,
     )
 
-    kick_onsets = detect_filtered_onsets(new_kick)
-    snare_onsets = detect_filtered_onsets(snare)
+    kick_onsets = detect_filtered_onsets(new_kick, nn_threshold=cnn_threshold, rms_threshold=rms_threshold)
+    snare_onsets = detect_filtered_onsets(snare, nn_threshold=cnn_threshold, rms_threshold=rms_threshold)
 
     writeOnsets(kick_onsets, kick_onsets_path)
     writeOnsets(snare_onsets, snare_onsets_path)
+
+    return new_kick, snare, kick_onsets, snare_onsets
+
+def main():
+    args = parse_arguments()
+    process_paths(
+        args.input_audio,
+        args.output_path,
+        args.skip_stem_separation,
+        rms_threshold=args.rms_threshold,
+        cnn_threshold=args.cnn_threshold,
+    )
 
 if __name__ == "__main__":
     main()
