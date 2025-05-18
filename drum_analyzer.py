@@ -259,3 +259,6 @@ def main():
 
     writeOnsets(kick_onsets, kick_onsets_path)
     writeOnsets(snare_onsets, snare_onsets_path)
+
+if __name__ == "__main__":
+    main()
