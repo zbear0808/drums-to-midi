@@ -5,6 +5,7 @@ import numpy as np
 import madmom
 from madmom.audio.signal import Signal
 from madmom.features.onsets import (
+    CNNOnsetProcessor,
     RNNOnsetProcessor,
     OnsetPeakPickingProcessor,
 )
@@ -32,15 +33,16 @@ def parse_arguments():
 
 def detect_onsets(audio, threshold=0.3):
     """Takes in audio file path or Signal object and returns onset times"""
-    rnn_proc = SequentialProcessor(
+    onset_processor = SequentialProcessor(
         [
-            RNNOnsetProcessor(),
+            CNNOnsetProcessor(),
+            # RNNOnsetProcessor(), only picking CNN bc it has slightly less false positives
             OnsetPeakPickingProcessor(
                 threshold=threshold, fps=100
             ),  # i'm pretty sure model is trained for 100 fps, so don't change
         ]  # originally 0.3 threshold
     )
-    return rnn_proc(audio)
+    return onset_processor(audio)
 
 
 def writeOnsets(
@@ -77,7 +79,7 @@ def writeOnsets(
 
     # Set value to 1 for at least the length of 1 frame in a 24 fps video
     frame_length = int(sample_rate / 24)  # samples per video frame
-    
+
     for onset in onset_times:
         sample_idx = int(onset * sample_rate)
 
@@ -92,18 +94,15 @@ def writeOnsets(
 
 def process_drums_file(drums_path):
     """
-    Takes a path to a drum stem audio file and separates it into kick, snare, and cymbals.
+    Takes a path to a drums stem audio file and separates it into kick, snare, and cymbals.
     Returns: new_kick, snare, cymbals (madmom Signal objects)
     """
     try:
         drum_separator_model = "MDX23C-DrumSep-aufr33-jarredou.ckpt"
         s = Separator(log_level=1, use_directml=True)
         s.load_model(model_filename=drum_separator_model)
-        output_files = s.separate(drums_path)
-        kick, snare, toms, hh, ride, crash = output_files
-        cymbals = Signal(hh) + Signal(ride) + Signal(crash)
-        new_kick = Signal(kick) + Signal(toms)
-        return new_kick, snare, cymbals
+        return s.separate(drums_path)
+
     except Exception as e:
         print(f"Error during drum separation: {e}")
         return None, None, None
@@ -151,34 +150,24 @@ def get_stems_from_directory(input_path):
                 drum_files["crash"] = full_path
             elif "toms" in lower and drum_files["toms"] is None:
                 drum_files["toms"] = full_path
-            elif "snare" in lower and drum_files["snare"] is None:
+            elif (
+                "snare" in lower
+                and "onset" not in lower
+                and drum_files["snare"] is None
+            ):
                 drum_files["snare"] = full_path
-            elif "kick" in lower and drum_files["kick"] is None:
+            elif (
+                "kick" in lower and "onset" not in lower and drum_files["kick"] is None
+            ):
                 drum_files["kick"] = full_path
 
+    # print(f"Drum files found: {drum_files}")
+    drum_list = ["kick", "snare", "toms", "hh", "ride", "crash"]
 
-    print(f"Drum files found: {drum_files}")
-
-    signals = {}
-    
-    for key, paths in drum_files.items():
-        if paths:
-            signals[key] = Signal(paths)
-
-    print(f"Signals: {signals.keys()}")
-    new_kick = signals["kick"] + signals["toms"]
-
-    snare = signals["snare"]
-
-    # cymbals = hh + ride + crash
-    cymbals = signals["hh"] + signals["ride"] + signals["crash"]
-
-    return new_kick, snare, cymbals
+    return [drum_files[drum] for drum in drum_list]
 
 
-
-
-def compute_rms_at_onsets(audio, onset_times, sample_rate, window_size=0.05):
+def compute_rms_at_onsets(audio, onset_times, sample_rate=44100, window_size=0.05):
     """
     Compute RMS around each onset time.
     window_size: seconds before and after onset to include in RMS calculation (total window = 2*window_size)
@@ -191,10 +180,8 @@ def compute_rms_at_onsets(audio, onset_times, sample_rate, window_size=0.05):
         start = max(center - half_window, 0)
         end = min(center + half_window, len(audio))
         window = audio[start:end]
-        if len(window) > 0:
-            rms = np.sqrt(np.mean(window ** 2))
-        else:
-            rms = 0.0
+
+        rms = np.mean(window**2) ** 0.5
         rms_values.append(rms)
     return rms_values
 
@@ -205,6 +192,18 @@ def filter_onsets_by_rms(onset_times, rms_values, threshold):
     Returns: filtered onset_times
     """
     return [onset for onset, rms in zip(onset_times, rms_values) if rms >= threshold]
+
+
+def detect_filtered_onsets(audio, nn_threshold=0.3, rms_threshold=0.025):
+    # TODO, play with defaults, maybe add normalization before checking threshold
+    """
+    Detect onsets and filter them based on RMS.
+    Returns: filtered onset times
+    """
+    onset_times = detect_onsets(audio, nn_threshold)
+    rms_values = compute_rms_at_onsets(audio, onset_times)
+
+    return filter_onsets_by_rms(onset_times, rms_values, rms_threshold)
 
 
 def main():
@@ -218,24 +217,33 @@ def main():
 
     if os.path.isfile(input_path):
         if args.skip_stem_separation:
-            new_kick, snare, cymbals = process_drums_file(input_path)
+            drum_stem_paths = process_drums_file(input_path)
         else:
-            new_kick, snare, cymbals = process_audio_file(input_path)
-        if not output_path:
-            base, _ = os.path.splitext(input_path)
-            output_path = base
+            drum_stem_paths = process_audio_file(input_path)
     elif os.path.isdir(input_path):
-        new_kick, snare, cymbals = get_stems_from_directory(input_path)
-        if not output_path:
-            output_path = os.path.join(input_path, "output")
-            os.makedirs(output_path, exist_ok=True)
+        drum_stem_paths = get_stems_from_directory(input_path)
     else:
         print(f"Error: {input_path} is not a valid file or directory.")
         return
+    if output_path and not os.path.isdir(output_path):
+        Exception(f"Output path {output_path} is not a valid directory.")
+
+    if not output_path:
+        if os.path.isfile(input_path):
+            base, _ = os.path.splitext(input_path)
+            output_path = base
+        else:
+            output_path = os.path.join(input_path, "output")
 
     cymbals_path = output_path + "_cymbals.wav"
     kick_onsets_path = output_path + "_kick_onsets.wav"
     snare_onsets_path = output_path + "_snare_onsets.wav"
+
+    kick, snare, toms, hh, ride, crash = [
+        Signal(path, dtype=np.float16) for path in drum_stem_paths
+    ]
+    new_kick = kick + toms
+    cymbals = hh + ride + crash
 
     madmom.io.audio.write_wave_file(
         cymbals,
@@ -243,12 +251,11 @@ def main():
         sample_rate=44100,
     )
 
-    kick_onsets = detect_onsets(new_kick)
-    snare_onsets = detect_onsets(snare)
+    # kick_onsets = detect_onsets(new_kick)
+    # snare_onsets = detect_onsets(snare)
+
+    kick_onsets = detect_filtered_onsets(new_kick)
+    snare_onsets = detect_filtered_onsets(snare)
 
     writeOnsets(kick_onsets, kick_onsets_path)
     writeOnsets(snare_onsets, snare_onsets_path)
-
-
-if __name__ == "__main__":
-    main()
