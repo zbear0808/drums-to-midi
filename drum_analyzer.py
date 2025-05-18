@@ -20,6 +20,12 @@ def parse_arguments():
         action="store_true",
         help="Skip stem separation and use the input audio directly",
     )
+    parser.add_argument(
+        "--output_path",
+        type=str,
+        default=None,
+        help="Optional output path for results. If not provided, will be based on input path.",
+    )
     args = parser.parse_args()
     return args
 
@@ -38,7 +44,7 @@ def detect_onsets(audio, threshold=0.3):
 
 
 def writeOnsets(
-    onset_times, output_file="onsets.wav", sample_rate=44100, duration=1.0
+    onset_times, output_file="onsets.wav", sample_rate=44100, duration=None
 ):
     """
     Convert an array of onset times (in seconds) to a WAV file.
@@ -50,7 +56,7 @@ def writeOnsets(
     sample_rate : int, optional
         Sample rate of the output WAV file (default: 44100 Hz)
     duration : float, optional
-        Total duration of the audio file in seconds. If None, it will be
+        Total duration of the audio file in samples. If None, it will be
         set to slightly longer than the last onset time.
     output_file : str, optional
         Path to output WAV file (default: 'onsets.wav')
@@ -60,25 +66,23 @@ def writeOnsets(
     numpy.ndarray
         The audio signal (all zeros except at onset positions)
     """
-    if len(onset_times) > 0:
-        duration = np.max(onset_times) + 0.5
+    if duration is None:
+        duration = sample_rate * (np.max(onset_times) + 0.5)
 
     print(f"Duration: {duration}")
     print(f"Sample rate: {sample_rate}")
 
-    num_samples = int(duration * sample_rate)
-    audio = np.zeros(num_samples)
+    duration = int(duration)
+    audio = np.zeros(duration)
 
     # Set value to 1 for at least the length of 1 frame in a 24 fps video
     frame_length = int(sample_rate / 24)  # samples per video frame
     
     for onset in onset_times:
-        print(f"Onset: {onset}")
-        print("onset type:", type(onset))
         sample_idx = int(onset * sample_rate)
 
-        end_idx = min(sample_idx + frame_length, num_samples)
-        if 0 <= sample_idx < num_samples:
+        end_idx = min(sample_idx + frame_length, duration)
+        if 0 <= sample_idx < duration:
             audio[sample_idx:end_idx] = 1.0
 
     madmom.io.audio.write_wave_file(audio, output_file, sample_rate)
@@ -206,36 +210,44 @@ def filter_onsets_by_rms(onset_times, rms_values, threshold):
 def main():
     args = parse_arguments()
     input_path = args.input_audio
+    output_path = args.output_path
 
     print(f"Input path: {input_path}")
     print(f"Skip stem separation: {args.skip_stem_separation}")
+    print(f"Output path: {output_path}")
 
     if os.path.isfile(input_path):
         if args.skip_stem_separation:
             new_kick, snare, cymbals = process_drums_file(input_path)
         else:
             new_kick, snare, cymbals = process_audio_file(input_path)
+        if not output_path:
+            base, _ = os.path.splitext(input_path)
+            output_path = base
     elif os.path.isdir(input_path):
         new_kick, snare, cymbals = get_stems_from_directory(input_path)
+        if not output_path:
+            output_path = os.path.join(input_path, "output")
+            os.makedirs(output_path, exist_ok=True)
     else:
         print(f"Error: {input_path} is not a valid file or directory.")
         return
 
+    cymbals_path = output_path + "_cymbals.wav"
+    kick_onsets_path = output_path + "_kick_onsets.wav"
+    snare_onsets_path = output_path + "_snare_onsets.wav"
+
     madmom.io.audio.write_wave_file(
         cymbals,
-        input_path + "_cymbals.wav",
-        
+        cymbals_path,
         sample_rate=44100,
     )
 
     kick_onsets = detect_onsets(new_kick)
-
     snare_onsets = detect_onsets(snare)
 
-    # print(f"Kick onsets: {kick_onsets}")
-
-    writeOnsets(kick_onsets, input_path + "_kick_onsets.wav")
-    writeOnsets(snare_onsets, input_path + "_snare_onsets.wav")
+    writeOnsets(kick_onsets, kick_onsets_path)
+    writeOnsets(snare_onsets, snare_onsets_path)
 
 
 if __name__ == "__main__":
