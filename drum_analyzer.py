@@ -33,10 +33,16 @@ def parse_arguments():
         help="Optional output path for results. If not provided, will be based on input path.",
     )
     parser.add_argument(
-        "--rms-threshold",
+        "--kick-rms-threshold",
         type=float,
         default=DEFAULT_RMS_THRESHOLD,
-        help=f"RMS threshold for onset filtering (default: {DEFAULT_RMS_THRESHOLD})",
+        help="Custom RMS threshold for kick onset filtering.",
+    )
+    parser.add_argument(
+        "--snare-rms-threshold",
+        type=float,
+        default=DEFAULT_RMS_THRESHOLD,
+        help="Custom RMS threshold for snare onset filtering.",
     )
     parser.add_argument(
         "--cnn-threshold",
@@ -217,11 +223,12 @@ def detect_filtered_onsets(audio, nn_threshold=0.3, rms_threshold=0.025):
 
     return filter_onsets_by_rms(onset_times, rms_values, rms_threshold)
 
-def process_paths(input_path, output_path=None, skip_stem_separation=False, rms_threshold=DEFAULT_RMS_THRESHOLD, cnn_threshold=DEFAULT_CNN_THRESHOLD):
+def process_paths(input_path, output_path=None, skip_stem_separation=False, cnn_threshold=DEFAULT_CNN_THRESHOLD, kick_rms_threshold=DEFAULT_RMS_THRESHOLD, snare_rms_threshold=DEFAULT_RMS_THRESHOLD):
     print(f"Input path: {input_path}")
     print(f"Skip stem separation: {skip_stem_separation}")
-    print(f"RMS threshold: {rms_threshold}")
     print(f"CNN threshold: {cnn_threshold}")
+    print(f"Kick RMS threshold: {kick_rms_threshold}")
+    print(f"Snare RMS threshold: {snare_rms_threshold}")
 
     if not output_path:
         if os.path.isfile(input_path):
@@ -263,8 +270,8 @@ def process_paths(input_path, output_path=None, skip_stem_separation=False, rms_
         sample_rate=44100,
     )
 
-    kick_onsets = detect_filtered_onsets(new_kick, nn_threshold=cnn_threshold, rms_threshold=rms_threshold)
-    snare_onsets = detect_filtered_onsets(snare, nn_threshold=cnn_threshold, rms_threshold=rms_threshold)
+    kick_onsets = detect_filtered_onsets(new_kick, nn_threshold=cnn_threshold, rms_threshold=kick_rms_threshold)
+    snare_onsets = detect_filtered_onsets(snare, nn_threshold=cnn_threshold, rms_threshold=snare_rms_threshold)
 
     writeOnsets(kick_onsets, kick_onsets_path)
     writeOnsets(snare_onsets, snare_onsets_path)
@@ -277,8 +284,9 @@ def main():
         args.input_audio,
         args.output_path,
         args.skip_stem_separation,
-        rms_threshold=args.rms_threshold,
         cnn_threshold=args.cnn_threshold,
+        kick_rms_threshold=args.kick_rms_threshold,
+        snare_rms_threshold=args.snare_rms_threshold,
     )
 
 if __name__ == "__main__":
