@@ -273,8 +273,8 @@ def process_paths(input_path, output_path=None, skip_stem_separation=False, cnn_
     kick_onsets = detect_filtered_onsets(new_kick, nn_threshold=cnn_threshold, rms_threshold=kick_rms_threshold)
     snare_onsets = detect_filtered_onsets(snare, nn_threshold=cnn_threshold, rms_threshold=snare_rms_threshold)
 
-    writeOnsets(kick_onsets, kick_onsets_path)
-    writeOnsets(snare_onsets, snare_onsets_path)
+    writeOnsets(kick_onsets, kick_onsets_path, duration=cymbals.num_samples)
+    writeOnsets(snare_onsets, snare_onsets_path, duration=cymbals.num_samples)
 
     return new_kick, snare, kick_onsets, snare_onsets
 
