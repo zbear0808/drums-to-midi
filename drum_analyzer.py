@@ -10,6 +10,7 @@ from madmom.features.onsets import (
     OnsetPeakPickingProcessor,
 )
 from madmom.processors import SequentialProcessor
+from madmom.io.midi import MIDIFile
 from audio_separator.separator import Separator
 import os
 from madmom.audio.signal import Signal
@@ -20,11 +21,11 @@ DEFAULT_CNN_THRESHOLD = 0.3
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Drum Onset Detection")
-    parser.add_argument("input_audio", help="Path to the input audio file")
+    parser.add_argument("input_audio", help="Path to the input audio file, or directory containing labeled  separated drum stems")
     parser.add_argument(
         "--skip_stem_separation",
         action="store_true",
-        help="Skip stem separation and use the input audio directly",
+        help="Skip stem separation and assume the input audio is already a drum stem.",
     )
     parser.add_argument(
         "--output_path",
@@ -147,8 +148,6 @@ def process_audio_file(input_path, output_dir=None):
 
 
 def get_stems_from_directory(input_path):
-    
-
     drum_files = {
         "hh": None,
         "ride": None,
@@ -223,6 +222,22 @@ def detect_filtered_onsets(audio, nn_threshold=0.3, rms_threshold=0.025):
 
     return filter_onsets_by_rms(onset_times, rms_values, rms_threshold)
 
+def onsets_to_csv(onsets, output_path, onset_seconds_length=1/24):
+    """CSV is formatted for unreal engine 5 timeline curves"""
+    csv_rows = []
+    for time in onsets:
+        csv_rows.append(str(time - onset_seconds_length) + ',0')
+        csv_rows.append(str(time) + ',1')
+        csv_rows.append(str(time + onset_seconds_length) + ',0')
+    with open(output_path, 'w') as file:
+        file.write('Time,Value\n')
+        file.write('\n'.join(csv_rows))
+  
+
+def midi_to_onsets(filename):
+    midi = MIDIFile(filename)
+     
+
 def process_paths(input_path, output_path=None, skip_stem_separation=False, cnn_threshold=DEFAULT_CNN_THRESHOLD, kick_rms_threshold=DEFAULT_RMS_THRESHOLD, snare_rms_threshold=DEFAULT_RMS_THRESHOLD):
     print(f"Input path: {input_path}")
     print(f"Skip stem separation: {skip_stem_separation}")
@@ -258,6 +273,9 @@ def process_paths(input_path, output_path=None, skip_stem_separation=False, cnn_
     kick_onsets_path = os.path.join(output_path, "_kick_onsets.wav")
     snare_onsets_path = os.path.join(output_path, "_snare_onsets.wav")
 
+    kick_onsets_path_csv = os.path.join(output_path, "_kick_onsets.csv")
+    snare_onsets_path_csv = os.path.join(output_path, "_snare_onsets.csv")
+
     kick, snare, toms, hh, ride, crash = [
         Signal(path, dtype=np.float32) for path in drum_stem_paths
     ]
@@ -272,6 +290,10 @@ def process_paths(input_path, output_path=None, skip_stem_separation=False, cnn_
 
     kick_onsets = detect_filtered_onsets(new_kick, nn_threshold=cnn_threshold, rms_threshold=kick_rms_threshold)
     snare_onsets = detect_filtered_onsets(snare, nn_threshold=cnn_threshold, rms_threshold=snare_rms_threshold)
+
+
+    onsets_to_csv(kick_onsets, kick_onsets_path_csv)
+    onsets_to_csv(snare_onsets, snare_onsets_path_csv)
 
     writeOnsets(kick_onsets, kick_onsets_path, duration=cymbals.num_samples)
     writeOnsets(snare_onsets, snare_onsets_path, duration=cymbals.num_samples)
@@ -291,3 +313,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    print("completed")
